@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name='mosaictools',
-    version='1.0.4',
+    version='1.1.0',
     author='Blaž Kurent, Bence Popovics',
     author_email='blaz.kurent@fgg.uni-lj.si, popbence@hun-ren.sztaki.hu',
     description='Surrogate modelling of modal properties using MOSAIC method',
@@ -12,7 +12,7 @@ setup(
     packages=['mosaictools'] + ['mosaictools.' + p for p in find_packages(where='src', exclude=["mosaic_example_data", "mosaic_example_data.*", "notebooks", "notebooks.*"])],
     package_dir={'mosaictools': 'src'},
     install_requires=[
-        'numpy<2.0',
+        'numpy',
         'scikit-learn',
         'scipy',
         'uncertain-variables',

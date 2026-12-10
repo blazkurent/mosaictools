@@ -3,6 +3,7 @@ from sklearn.model_selection import KFold
 
 def _calculate_diag_MAC_matrix(eigenvectors_1 : np.ndarray, eigenvectors_2 : np.ndarray) -> np.ndarray:
     ''' Compute the diagonal terms of the MAC matrix.
+    
         Parameters
         ----------
         eigenvectors_1 : np.ndarray of shape (n_samples, n_nodes)
@@ -107,7 +108,7 @@ def cross_validate(model, parameters: np.ndarray, frequencies: np.ndarray, eigen
 
         model.fit(train_parameters, train_frequencies, train_eigenvectors, verbose=False)
 
-        predicted_frequencies, predicted_eigenvectors = model.predict(test_parameters)
+        predicted_frequencies, predicted_eigenvectors = model.predict(test_parameters, flatten=False)
 
         frequency_errors = calculate_relative_frequency_errors(test_frequencies, predicted_frequencies)
         mac_errors = calculate_eigenvector_MAC_errors(test_eigenvectors, predicted_eigenvectors)

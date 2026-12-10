@@ -19,12 +19,14 @@ import seaborn as sns
 from itertools import combinations
 from scipy.stats import qmc
 from matplotlib.colors import ListedColormap, BoundaryNorm
+from scipy.spatial import cKDTree
+
 
 
 # ----------------------------------------------------------------------------- helpers
 
 def _setup(model, mode, germ_bounds, delta):
-    """Set up the necessary components for plotting functions.
+    """ Set up the necessary components for plotting functions.
 
         Parameters
         ----------
@@ -57,6 +59,18 @@ def _setup(model, mode, germ_bounds, delta):
     to_idx = {c: i for i, c in enumerate(classes)}
 
     def predict_idx(xi):
+        """ Predict class indices for the given samples.
+
+            Parameters
+            ----------
+            xi : ndarray
+                Input samples for which to predict class indices.
+
+            Returns
+            -------
+            idx : ndarray of shape (n_samples,)
+                Predicted class indices for each sample.
+        """
         if len(classes) == 1:                       # SubdomainClassifier returns zeros
             return np.zeros(len(xi), dtype=int)
         lab = np.asarray(clf.predict(xi)).astype(int)
@@ -145,7 +159,7 @@ def find_slices(model, mode, train_params=None, n_global=20000, n_cand=5000, k_n
                 n_verify=64, n_design=32, refine_steps=30, n_grid=30, min_frac=0.003, germ_bounds=None, delta=1e-3,
                 seed=0, verbose=False):
     """ For every panel of the pairplot, find hidden-variable values at which as many
-    classes as possible are visible.
+        classes as possible are visible.
 
         Idea: class k is visible in the panel at hidden values h exactly when h lies in the
         projection of region k onto the hidden variables. So the best slice is where the
@@ -200,7 +214,6 @@ def find_slices(model, mode, train_params=None, n_global=20000, n_cand=5000, k_n
             slices : dict {(i, j): xi_fixed (germ space)}, i <= j
             counts : dict {(i, j): number of visible classes}
     """
-    from scipy.spatial import cKDTree
 
     Q, classes, gb, predict_idx = _setup(model, mode, germ_bounds, delta)
     m, n_cls = Q.num_variables(), len(classes)
@@ -218,6 +231,26 @@ def find_slices(model, mode, train_params=None, n_global=20000, n_cand=5000, k_n
     design = qmc.scale(qmc.Halton(d=m, scramble=True, seed=seed + 1).random(n_design), lo, hi)
 
     def evaluate(hc, hidden, dims):
+        """ Evaluate the visibility score for a set of hidden configurations.
+
+            Parameters
+            ----------
+            hc : ndarray of shape (n_candidates, n_hidden)
+                Hidden configurations to evaluate.
+            hidden : list of int
+                Indices of the hidden variables.
+            dims : list of int
+                Indices of the plotted variables.
+
+            Returns
+            -------
+            cnt : ndarray of shape (n_candidates, n_classes)
+                Count of visible classes for each candidate.
+            frac : ndarray of shape (n_candidates, n_classes)
+                Fraction of visible classes for each candidate.
+            score : ndarray of shape (n_candidates,)
+                Visibility score for each candidate.
+        """
         batch = np.vstack([_panel_points(_with(hidden, h, m), dims, coarse)[0] for h in hc])
         idx = predict_idx(batch).reshape(len(hc), -1)
         cnt, frac = _visibility(idx, n_cls, min_frac)
@@ -283,7 +316,7 @@ def find_slices(model, mode, train_params=None, n_global=20000, n_cand=5000, k_n
 
 
 def _with(hidden, values, m):
-    """Construct a full parameter vector from hidden values.
+    """ Construct a full parameter vector from hidden values.
 
         Parameters
         ----------
@@ -357,7 +390,8 @@ def plot_classification_regions(model, mode, slices="auto", n_grid=200, fixed=No
     norm = BoundaryNorm(np.arange(n_cls + 1) - 0.5, n_cls)
 
     seen = set()
-    fig, axes = plt.subplots(m, m, figsize=figsize or (3 * m, 3 * m), squeeze=False)
+    fig, axes = plt.subplots(m, m, figsize=figsize or (3 * m, 3 * m), squeeze=False, layout='constrained')
+    fig.get_layout_engine().set(w_pad=0.03, h_pad=0.03, wspace=0.04, hspace=0.04)
     for r in range(m):
         for c in range(m):
             ax = axes[r, c]
@@ -387,10 +421,11 @@ def plot_classification_regions(model, mode, slices="auto", n_grid=200, fixed=No
 
             hidden = [k for k in range(m) if k not in (r, c)]
             if annotate and hidden:
+                # hidden-variable values above the panel (small title), not on top of the regions
                 vals = Q.germ2variable(xi_fixed.reshape(1, -1))[0]
-                txt = "\n".join(f"{names[k]}={vals[k]:.3g}" for k in hidden)
-                ax.text(0.02, 0.98, txt, transform=ax.transAxes, va="top", fontsize=7,
-                        bbox=dict(boxstyle="round", fc="white", alpha=0.7, lw=0))
+                items = [f"{names[k]}={vals[k]:.3g}" for k in hidden]
+                txt = "\n".join(",  ".join(items[i:i + 2]) for i in range(0, len(items), 2))
+                ax.set_title(txt, fontsize=7, color="0.3", pad=3)
 
             if r == m - 1:
                 ax.set_xlabel(names[c])
@@ -402,125 +437,14 @@ def plot_classification_regions(model, mode, slices="auto", n_grid=200, fixed=No
                 ax.set_yticklabels([])
 
     handles = [plt.Rectangle((0, 0), 1, 1, color=palette[i]) for i in range(n_cls)]
-    fig.legend(handles, [str(c) for c in classes], title="label", loc="center right")
+    fig.legend(handles, [str(c) for c in classes], title="label", loc="outside right center", frameon=False)
     how = "searched slices" if not (isinstance(slices, str) and slices == "median") else "median slices"
     title = f"Classification regions in mode {mode} ({how})"
     missing = [str(classes[i]) for i in range(n_cls) if i not in seen]
     if missing:
         title += f"\nnot visible in any panel: {', '.join(missing)}"
     fig.suptitle(title)
-    fig.tight_layout(rect=(0, 0, 0.9, 0.95))
     return fig, axes
-
-
-
-# def plot_classification_regions(model, mode, n_grid=200, fixed=None, germ_bounds=None,
-#                                 delta=1e-3, train_params=None, figsize=None):
-#     """Pairplot of the subdomain classifier's regions for one mode, using 2D slices.
-
-#     Each off-diagonal panel evaluates the classifier on an n_grid x n_grid grid over the
-#     two plotted variables, with all other variables held at `fixed` (default: the median,
-#     i.e. germ value 0). Diagonal panels show the 1D slice along each variable.
-#     Evaluation happens directly in germ space, where the classifier was trained.
-
-#     Parameters
-#     ----------
-#     model : Mosaic
-#         A trained Mosaic model.
-#     mode : int
-#         1-based mode index (as in plot_space_division).
-#     n_grid : int
-#         Grid resolution per axis.
-#     fixed : array_like of shape (n_params,), optional
-#         Values (in physical units) for the variables not shown on a panel.
-#         Defaults to the median of each distribution.
-#     germ_bounds : array_like of shape (n_params, 2), optional
-#         Plot range in germ space. Defaults to the [delta, 1-delta] quantiles of Q.
-#     train_params : ndarray of shape (n_samples, n_params), optional
-#         Training parameters (physical units) to overlay as points.
-#     """
-#     Q = model.Q
-#     clf = model.mode_models[mode - 1].classifier
-#     names = Q.variable_names()
-#     m = Q.num_variables()
-
-#     # --- plot ranges and slice values, all in germ space -------------------------
-#     if germ_bounds is None:
-#         phys_bounds = np.array([d.get_bounds(delta) for d in Q.variables.values()])
-#         germ_bounds = Q.variable2germ(np.asarray(phys_bounds, dtype=float).T).T
-#     germ_bounds = np.asarray(germ_bounds, dtype=float)
-#     xi_fixed = np.zeros(m) if fixed is None else Q.variable2germ(
-#         np.asarray(fixed, dtype=float).reshape(1, -1))[0]
-
-#     xi_axes = [np.linspace(*germ_bounds[k], n_grid) for k in range(m)]
-#     # physical coordinates of each axis (the germ map is monotone per variable)
-#     phys_axes = []
-#     for k in range(m):
-#         tmp = np.tile(xi_fixed, (n_grid, 1))
-#         tmp[:, k] = xi_axes[k]
-#         phys_axes.append(Q.germ2variable(tmp)[:, k])
-
-#     classes = np.asarray(clf.get_classes())
-#     n_cls = len(classes)
-#     palette = sns.color_palette("Paired", max(n_cls, 2))[:n_cls]
-#     cmap = ListedColormap(palette)
-#     norm = BoundaryNorm(np.arange(n_cls + 1) - 0.5, n_cls)
-#     to_idx = {c: i for i, c in enumerate(classes)}
-
-#     def predict_idx(xi):
-#         lab = np.asarray(clf.predict(xi)).astype(int)
-#         if n_cls == 1:                       # SubdomainClassifier returns zeros here
-#             return np.zeros(len(xi), dtype=int)
-#         return np.vectorize(to_idx.get)(lab)
-
-#     seen = set()
-#     fig, axes = plt.subplots(m, m, figsize=figsize or (3 * m, 3 * m), squeeze=False)
-
-#     for r in range(m):          # row -> y variable
-#         for c in range(m):      # column -> x variable
-#             ax = axes[r, c]
-#             if r == c:
-#                 xi = np.tile(xi_fixed, (n_grid, 1))
-#                 xi[:, c] = xi_axes[c]
-#                 idx = predict_idx(xi)
-#                 seen.update(idx)
-#                 ax.pcolormesh(phys_axes[c], [0, 1], idx[None, :-1], cmap=cmap, norm=norm,
-#                               shading="flat")
-#                 ax.set_yticks([])
-#             else:
-#                 gx, gy = np.meshgrid(xi_axes[c], xi_axes[r])
-#                 xi = np.tile(xi_fixed, (gx.size, 1))
-#                 xi[:, c], xi[:, r] = gx.ravel(), gy.ravel()
-#                 idx = predict_idx(xi).reshape(gx.shape)
-#                 seen.update(np.unique(idx))
-#                 px, py = np.meshgrid(phys_axes[c], phys_axes[r])
-#                 ax.pcolormesh(px, py, idx, cmap=cmap, norm=norm, shading="nearest", alpha=0.85)
-#                 for k in np.unique(idx):     # crisp borders between regions
-#                     ax.contour(px, py, (idx == k).astype(float), levels=[0.5],
-#                                colors="k", linewidths=0.8)
-#                 if train_params is not None:
-#                     tp = np.asarray(train_params)
-#                     ax.scatter(tp[:, c], tp[:, r], s=6, c="k", alpha=0.5)
-#                 ax.set_ylim(phys_axes[r][0], phys_axes[r][-1])
-#             ax.set_xlim(phys_axes[c][0], phys_axes[c][-1])
-#             if r == m - 1:
-#                 ax.set_xlabel(names[c])
-#             else:
-#                 ax.set_xticklabels([])
-#             if c == 0:
-#                 ax.set_ylabel(names[r])
-#             if c != 0 or r == c:
-#                 ax.set_yticklabels([])
-
-#     handles = [plt.Rectangle((0, 0), 1, 1, color=palette[i]) for i in range(n_cls)]
-#     fig.legend(handles, [str(c) for c in classes], title="label", loc="center right")
-#     missing = [str(classes[i]) for i in range(n_cls) if i not in seen]
-#     title = f"Classification regions in mode {mode} (slices through the median)"
-#     if missing:
-#         title += f"\nnot intersecting any slice: {', '.join(missing)}"
-#     fig.suptitle(title)
-#     fig.tight_layout(rect=(0, 0, 0.9, 0.95))
-#     return fig, axes
 
 def plot_space_division(model, mode, n_samples=10000):
     """ Return a seaborn PairGrid object showing the division of the variables space for a given mode.
@@ -555,10 +479,10 @@ def plot_space_division(model, mode, n_samples=10000):
     palette=sns.color_palette("Paired", n_clusters)
     g = sns.PairGrid(x_data, hue="label", palette=palette)
     g.map_diag(sns.histplot)
-    g.map_offdiag(sns.scatterplot)
-    g.add_legend()
-    g.fig.subplots_adjust(top=0.9)
+    g.map_offdiag(sns.scatterplot, s=10, linewidth=0, alpha=0.8)
+    g.add_legend(markerscale=1.8)
     g.fig.suptitle("Variable space division in mode {}".format(mode))
+    g.fig.subplots_adjust(top=1 - 0.5 / g.fig.get_size_inches()[1])   # room for the title, any grid size
 
     return g
 
@@ -587,7 +511,7 @@ def plot_reference_eigenvectors(model, mode):
     colors = iter(palette)
 
 
-    fig, ax = plt.subplots(n_clusters)
+    fig, ax = plt.subplots(n_clusters, figsize=(7, 1.1 * n_clusters + 1.2), sharex=True, layout='constrained')
     if n_clusters == 1:
         fig.suptitle("Reference eigenvector of mode {}".format(mode))
     else:
@@ -602,7 +526,8 @@ def plot_reference_eigenvectors(model, mode):
                 ax[i].set_xticklabels([])
                 ax[i].set_xticks([])
         ax[i].set_xlabel("Nodes")
-        fig.legend()
+        # legend outside the panels, on the right
+        fig.legend(title="Cluster", loc="outside right upper", frameon=False)
     return fig
 
 def plot_reference_correlation_matrix(model, mode):
@@ -628,7 +553,7 @@ def plot_reference_correlation_matrix(model, mode):
     
     mac_matrix = calculate_MAC_matrix(reference_eigenvectors, reference_eigenvectors)
 
-    fig = plt.figure(figsize=(6,6))
+    fig = plt.figure(figsize=(6.5, 6), layout='constrained')
     fig.suptitle("Correlations between the reference eigenvectors of mode {}".format(mode))
     im = plt.imshow(mac_matrix, interpolation='none', vmin=0, vmax=1, aspect='equal')
 
@@ -651,10 +576,12 @@ def plot_reference_correlation_matrix(model, mode):
 
     for i in range(n_clusters):
         for j in range(n_clusters):
-            text = ax.text(j, i, round(mac_matrix[i, j], 2),
-                        ha="center", va="center", color="k")
-    cax=fig.add_axes([ax.get_position().x1+0.05,ax.get_position().y0,0.03,ax.get_position().height])
-    cbar = plt.colorbar(im, cax = cax)
+            # white text on the dark (low MAC) cells, black on the bright ones
+            text = ax.text(j, i, f"{mac_matrix[i, j]:.2f}",
+                        ha="center", va="center", color="k" if mac_matrix[i, j] > 0.5 else "w",
+                        fontsize=max(6, min(10, 60 / n_clusters)))
+    # colorbar next to the matrix, sized by the layout so it is never cut off
+    cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
     cbar.set_label("MAC value")
     
     return fig
